@@ -1,0 +1,15 @@
+# Python 虚拟环境与缓存（绝对不要传上 GitHub）
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# 环境变量与本地临时数据库
+.env
+!.env.example
+*.db
+*.sqlite3
+
+# 编辑器杂项
+.vscode/
+.DS_Store
