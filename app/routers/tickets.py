@@ -1,7 +1,8 @@
 from datetime import datetime
+from app.models.audit import AuditLog
 from app.core.security import get_current_user, require_roles
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Request, Depends, HTTPException, Query
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import get_db
@@ -104,12 +105,22 @@ async def update_ticket_status(
 @router.delete("/{ticket_id}", status_code=204)
 async def delete_ticket(
     ticket_id: int,
+    request: Request,
     db: AsyncSession = Depends(get_db),
-    _admin=Depends(require_roles("admin")),
+    admin=Depends(require_roles("admin")),
 ):
     ticket = await db.get(Ticket, ticket_id)
     if not ticket:
         raise HTTPException(status_code=404, detail="工单不存在")
 
+    client_ip = request.client.host if request.client else "unknown"
+    db.add(
+        AuditLog(
+            actor_username=admin.username,
+            action="TICKET_DELETE",
+            target=f"ticket:{ticket.ticket_no}",
+            ip_address=client_ip,
+        )
+    )
     await db.delete(ticket)
     await db.commit()

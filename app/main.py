@@ -8,6 +8,8 @@ from app.models.ticket import Ticket  # noqa: F401
 from app.models.user import User
 from app.routers.auth import router as auth_router
 from app.routers.tickets import router as tickets_router
+from app.models.audit import AuditLog  # noqa: F401
+from app.routers.audit import router as audit_router
 
 
 async def seed_default_users():
@@ -53,7 +55,7 @@ app.add_middleware(
 
 app.include_router(auth_router)
 app.include_router(tickets_router)
-
+app.include_router(audit_router)
 
 @app.get("/health", tags=["系统"])
 async def health_check():
