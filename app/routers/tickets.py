@@ -1,6 +1,10 @@
 from datetime import datetime
 from typing import Optional
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.db import get_db
+from app.models.ticket import Ticket
 from app.schemas.ticket import (
     PaginatedTickets,
     TicketCreate,
@@ -11,82 +15,84 @@ from app.schemas.ticket import (
 
 router = APIRouter(prefix="/api/v1/tickets", tags=["智能工单"])
 
-# Day 8-10 先用内存列表跑通接口；Day 11-13 替换为 PostgreSQL 数据库
-_db: list[TicketItem] = [
-    TicketItem(
-        id=1,
-        ticketNo="TK-2026-001",
-        title="上传 PDF 手册后知识库一直显示 indexing",
-        customerName="张工",
-        status="open",
-        priority="high",
-        assigneeName="李客服",
-        createdAt="2026-11-30 09:20",
-        updatedAt="2026-11-30 09:25",
-    ),
-    TicketItem(
-        id=2,
-        ticketNo="TK-2026-002",
-        title="内网 Ollama 切换 Qwen 模型后回答超时",
-        customerName="王经理",
-        status="in_progress",
-        priority="urgent",
-        assigneeName="陈技术",
-        createdAt="2026-11-30 10:05",
-        updatedAt="2026-11-30 10:12",
-    ),
-]
+
+def to_schema(t: Ticket) -> TicketItem:
+    return TicketItem(
+        id=t.id,
+        ticketNo=t.ticket_no,
+        title=t.title,
+        customerName=t.customer_name,
+        status=t.status,  # type: ignore[arg-type]
+        priority=t.priority,  # type: ignore[arg-type]
+        assigneeName=t.assignee_name,
+        createdAt=t.created_at.strftime("%Y-%m-%d %H:%M") if t.created_at else "",
+        updatedAt=t.updated_at.strftime("%Y-%m-%d %H:%M") if t.updated_at else "",
+    )
 
 
 @router.get("", response_model=PaginatedTickets)
 async def list_tickets(
-    keyword: Optional[str] = Query(default=None, description="搜索工单号/标题/客户"),
-    status: Optional[TicketStatus] = Query(default=None, description="按状态筛选"),
+    keyword: Optional[str] = Query(default=None),
+    status: Optional[TicketStatus] = Query(default=None),
     page: int = Query(default=1, ge=1),
     pageSize: int = Query(default=10, ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
 ):
-    filtered = _db
+    stmt = select(Ticket)
     if status:
-        filtered = [t for t in filtered if t.status == status]
+        stmt = stmt.where(Ticket.status == status)
     if keyword and keyword.strip():
-        kw = keyword.strip().lower()
-        filtered = [
-            t for t in filtered
-            if kw in t.title.lower() or kw in t.ticketNo.lower() or kw in t.customerName.lower()
-        ]
+        like = f"%{keyword.strip()}%"
+        stmt = stmt.where(
+            or_(
+                Ticket.title.ilike(like),
+                Ticket.ticket_no.ilike(like),
+                Ticket.customer_name.ilike(like),
+            )
+        )
 
-    start = (page - 1) * pageSize
+    total = (await db.execute(select(func.count()).select_from(stmt.subquery()))).scalar_one()
+    rows = (
+        await db.execute(
+            stmt.order_by(Ticket.id.desc()).offset((page - 1) * pageSize).limit(pageSize)
+        )
+    ).scalars().all()
+
     return PaginatedTickets(
-        items=filtered[start : start + pageSize],
-        total=len(filtered),
+        items=[to_schema(r) for r in rows],
+        total=total,
         page=page,
         pageSize=pageSize,
     )
 
 
 @router.post("", response_model=TicketItem, status_code=201)
-async def create_ticket(payload: TicketCreate):
-    next_id = max((t.id for t in _db), default=0) + 1
-    now = datetime.now().strftime("%Y-%m-%d %H:%M")
-    item = TicketItem(
-        id=next_id,
-        ticketNo=f"TK-2026-{next_id:03d}",
+async def create_ticket(payload: TicketCreate, db: AsyncSession = Depends(get_db)):
+    now_tag = datetime.now().strftime("%Y%m%d%H%M%S")
+    ticket = Ticket(
+        ticket_no=f"TK-{now_tag}",
         title=payload.title.strip(),
-        customerName=payload.customerName.strip(),
+        customer_name=payload.customerName.strip(),
         status="open",
         priority=payload.priority,
-        createdAt=now,
-        updatedAt=now,
     )
-    _db.insert(0, item)
-    return item
+    db.add(ticket)
+    await db.commit()
+    await db.refresh(ticket)
+    return to_schema(ticket)
 
 
 @router.patch("/{ticket_id}/status", response_model=TicketItem)
-async def update_ticket_status(ticket_id: int, payload: TicketStatusUpdate):
-    for item in _db:
-        if item.id == ticket_id:
-            item.status = payload.status
-            item.updatedAt = datetime.now().strftime("%Y-%m-%d %H:%M")
-            return item
-    raise HTTPException(status_code=404, detail="工单不存在")
+async def update_ticket_status(
+    ticket_id: int,
+    payload: TicketStatusUpdate,
+    db: AsyncSession = Depends(get_db),
+):
+    ticket = await db.get(Ticket, ticket_id)
+    if not ticket:
+        raise HTTPException(status_code=404, detail="工单不存在")
+
+    ticket.status = payload.status
+    await db.commit()
+    await db.refresh(ticket)
+    return to_schema(ticket)
