@@ -10,6 +10,9 @@ from app.routers.auth import router as auth_router
 from app.routers.tickets import router as tickets_router
 from app.models.audit import AuditLog  # noqa: F401
 from app.routers.audit import router as audit_router
+from sqlalchemy import select, text
+from app.models.knowledge import KnowledgeChunk, KnowledgeDoc  # noqa: F401
+from app.models.setting import ModelSetting  # noqa: F401
 
 
 async def seed_default_users():
@@ -38,6 +41,7 @@ async def seed_default_users():
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     async with engine.begin() as conn:
+        await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
         await conn.run_sync(Base.metadata.create_all)
     await seed_default_users()
     yield
