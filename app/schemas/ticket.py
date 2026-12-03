@@ -6,13 +6,18 @@ TicketPriority = Literal["low", "medium", "high", "urgent"]
 
 
 class TicketCreate(BaseModel):
-    title: str = Field(..., min_length=2, max_length=200, description="工单标题")
-    customerName: str = Field(..., min_length=1, max_length=50, description="客户名称")
+    title: str = Field(..., min_length=2, max_length=200)
+    customerName: str = Field(..., min_length=1, max_length=50)
     priority: TicketPriority = "medium"
+    aiDraftReply: Optional[str] = None
 
 
 class TicketStatusUpdate(BaseModel):
     status: TicketStatus
+
+
+class TicketTakeoverPayload(BaseModel):
+    finalReply: str = Field(..., min_length=2, max_length=4000, description="人工审核后的最终回复")
 
 
 class TicketItem(BaseModel):
@@ -23,6 +28,7 @@ class TicketItem(BaseModel):
     status: TicketStatus
     priority: TicketPriority
     assigneeName: Optional[str] = None
+    aiDraftReply: Optional[str] = None
     createdAt: str
     updatedAt: str
 

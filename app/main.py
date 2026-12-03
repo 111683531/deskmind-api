@@ -46,6 +46,7 @@ async def lifespan(_app: FastAPI):
     async with engine.begin() as conn:
         await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
         await conn.run_sync(Base.metadata.create_all)
+        await conn.execute(text("ALTER TABLE tickets ADD COLUMN IF NOT EXISTS ai_draft_reply TEXT"))
     await seed_default_users()
     yield
 
