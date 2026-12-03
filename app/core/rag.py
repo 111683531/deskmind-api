@@ -6,6 +6,9 @@ import re
 import docx
 import httpx
 from pypdf import PdfReader
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.models.knowledge import KnowledgeChunk, KnowledgeDoc
 
 VECTOR_DIM = 1024
 
@@ -103,3 +106,42 @@ async def compute_embedding(text: str) -> list[float]:
             pass
 
     return local_hash_embedding(text, VECTOR_DIM)
+async def hybrid_retrieve_chunks(db: AsyncSession, query: str, top_k: int = 3) -> list[dict]:
+    """混合检索：先用 PostgreSQL pgvector 余弦距离初筛 Top-12，再用关键词重合度加权重排 Top-3。"""
+    query_vec = await compute_embedding(query)
+    q_tokens = set(_tokenize(query))
+
+    distance_col = KnowledgeChunk.embedding.cosine_distance(query_vec).label("distance")
+    stmt = (
+        select(KnowledgeChunk, KnowledgeDoc.title, distance_col)
+        .join(KnowledgeDoc, KnowledgeChunk.doc_id == KnowledgeDoc.id)
+        .where(KnowledgeChunk.embedding.is_not(None))
+        .order_by(distance_col.asc())
+        .limit(12)
+    )
+    rows = (await db.execute(stmt)).all()
+
+    scored: list[tuple[float, dict]] = []
+    for chunk, doc_title, distance in rows:
+        vec_sim = max(0.0, 1.0 - float(distance))
+        c_tokens = set(_tokenize(chunk.content))
+        kw_sim = (len(q_tokens & c_tokens) / len(q_tokens)) if q_tokens else 0.0
+        final_score = round(0.6 * vec_sim + 0.4 * kw_sim, 3)
+        if final_score < 0.08:
+            continue
+        scored.append(
+            (
+                final_score,
+                {
+                    "docId": chunk.doc_id,
+                    "docTitle": doc_title,
+                    "chunkIndex": chunk.chunk_index,
+                    "snippet": chunk.content[:180],
+                    "fullContent": chunk.content,
+                    "score": final_score,
+                },
+            )
+        )
+
+    scored.sort(key=lambda x: x[0], reverse=True)
+    return [item for _, item in scored[:top_k]]

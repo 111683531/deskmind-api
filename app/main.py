@@ -14,6 +14,8 @@ from sqlalchemy import select, text
 from app.models.knowledge import KnowledgeChunk, KnowledgeDoc  # noqa: F401
 from app.models.setting import ModelSetting  # noqa: F401
 from app.routers.knowledge import router as knowledge_router
+from app.routers.settings import router as settings_router
+from app.routers.chat import router as chat_router
 
 
 async def seed_default_users():
@@ -62,6 +64,8 @@ app.include_router(auth_router)
 app.include_router(tickets_router)
 app.include_router(audit_router)
 app.include_router(knowledge_router)
+app.include_router(settings_router)
+app.include_router(chat_router)
 
 @app.get("/health", tags=["系统"])
 async def health_check():
