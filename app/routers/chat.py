@@ -7,8 +7,10 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.rag import hybrid_retrieve_chunks
 from app.core.security import get_current_user
-from app.db import get_db
+from app.db import AsyncSessionLocal, get_db
 from app.models.setting import ModelSetting
+from app.models.usage import UsageLog
+from app.models.user import User
 from app.schemas.knowledge import ChatRequest
 
 router = APIRouter(
@@ -16,6 +18,29 @@ router = APIRouter(
     tags=["AI 问答"],
     dependencies=[Depends(get_current_user)],
 )
+
+
+def _estimate_tokens(text: str) -> int:
+    # 中文/英文混合场景轻量 Token 估算（约 1.5 字 ≈ 1 Token）
+    return max(1, int(len(text) / 1.5))
+
+
+async def _record_usage(
+    username: str, provider: str, model_name: str, prompt: str, reply: str, hit_kb: bool
+):
+    async with AsyncSessionLocal() as session:
+        session.add(
+            UsageLog(
+                username=username,
+                scene="chat_rag",
+                provider=provider,
+                model_name=model_name,
+                prompt_tokens=_estimate_tokens(prompt),
+                completion_tokens=_estimate_tokens(reply),
+                hit_kb=hit_kb,
+            )
+        )
+        await session.commit()
 
 
 def _format_citations(hits: list[dict]) -> list[dict]:
@@ -31,30 +56,32 @@ def _format_citations(hits: list[dict]) -> list[dict]:
     ]
 
 
-async def mock_rag_stream(question: str, hits: list[dict]) -> AsyncGenerator[str, None]:
+async def mock_rag_stream(username: str, question: str, hits: list[dict]) -> AsyncGenerator[str, None]:
     yield f"data: {json.dumps({'citations': _format_citations(hits)}, ensure_ascii=False)}\n\n"
 
     if hits:
         top = hits[0]
         reply = (
-            f"根据企业知识库《{top['docTitle']}》（片段 #{top['chunkIndex']}，pgvector 混合匹配度 {int(top['score'] * 100)}%）：\n\n"
+            f"根据企业知识库《{top['docTitle']}》（片段 #{top['chunkIndex']}，混合匹配度 {int(top['score'] * 100)}%）：\n\n"
             f"{top['fullContent']}\n\n"
-            "（当前为免 Key 演示模式；前往「模型与系统配置」切换本地 Ollama 或云端 API 即可由大模型自动归纳润色。）"
+            "（当前为免 Key 演示模式；切至本地 Ollama 或云端 API 即可由大模型自动归纳润色。）"
         )
     else:
         reply = (
             f"在当前企业知识库中未检索到与「{question}」直接相关的片段。\n"
-            "建议在左侧上传相关制度或手册，或直接转为人工工单处理。"
+            "建议先在左侧上传相关制度或手册，或点下方按钮一键转人工工单。"
         )
 
     for ch in reply:
         yield f"data: {json.dumps({'delta': ch}, ensure_ascii=False)}\n\n"
         await asyncio.sleep(0.02)
+
+    await _record_usage(username, "mock", "mock-rag", question, reply, len(hits) > 0)
     yield "data: [DONE]\n\n"
 
 
 async def llm_rag_stream(
-    setting: ModelSetting, question: str, hits: list[dict]
+    username: str, setting: ModelSetting, question: str, hits: list[dict]
 ) -> AsyncGenerator[str, None]:
     yield f"data: {json.dumps({'citations': _format_citations(hits)}, ensure_ascii=False)}\n\n"
 
@@ -82,8 +109,8 @@ async def llm_rag_stream(
         ],
     }
 
-    # 调用本地 Ollama 时自动关闭系统代理，防止被 Windows 梯子拦截
     is_local = "127.0.0.1" in url or "localhost" in url
+    reply_parts: list[str] = []
     try:
         async with httpx.AsyncClient(timeout=60.0, trust_env=not is_local) as client:
             async with client.stream("POST", url, headers=headers, json=body) as resp:
@@ -102,25 +129,35 @@ async def llm_rag_stream(
                         chunk = json.loads(raw)
                         delta = chunk["choices"][0]["delta"].get("content", "")
                         if delta:
+                            reply_parts.append(delta)
                             yield f"data: {json.dumps({'delta': delta}, ensure_ascii=False)}\n\n"
                     except (KeyError, IndexError, json.JSONDecodeError):
                         continue
     except Exception as e:
         yield f"data: {json.dumps({'delta': f'连接大模型失败: {e}'}, ensure_ascii=False)}\n\n"
 
+    full_reply = "".join(reply_parts)
+    if full_reply:
+        await _record_usage(
+            username, setting.provider, setting.model_name, system_prompt + question, full_reply, len(hits) > 0
+        )
     yield "data: [DONE]\n\n"
 
 
 @router.post("/stream")
-async def chat_stream(payload: ChatRequest, db: AsyncSession = Depends(get_db)):
+async def chat_stream(
+    payload: ChatRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     q = payload.question.strip()
     hits = await hybrid_retrieve_chunks(db, q, top_k=3)
     setting = await db.get(ModelSetting, 1)
 
     if not setting or setting.provider == "mock":
-        gen = mock_rag_stream(q, hits)
+        gen = mock_rag_stream(current_user.username, q, hits)
     else:
-        gen = llm_rag_stream(setting, q, hits)
+        gen = llm_rag_stream(current_user.username, setting, q, hits)
 
     return StreamingResponse(
         gen,

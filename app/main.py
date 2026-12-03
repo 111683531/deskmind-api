@@ -16,6 +16,8 @@ from app.models.setting import ModelSetting  # noqa: F401
 from app.routers.knowledge import router as knowledge_router
 from app.routers.settings import router as settings_router
 from app.routers.chat import router as chat_router
+from app.models.usage import UsageLog  # noqa: F401
+from app.routers.dashboard import router as dashboard_router
 
 
 async def seed_default_users():
@@ -68,6 +70,7 @@ app.include_router(audit_router)
 app.include_router(knowledge_router)
 app.include_router(settings_router)
 app.include_router(chat_router)
+app.include_router(dashboard_router)
 
 @app.get("/health", tags=["系统"])
 async def health_check():
