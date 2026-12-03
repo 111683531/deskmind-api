@@ -1,19 +1,47 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.db import Base, engine
+from sqlalchemy import select
+from app.core.security import hash_password
+from app.db import AsyncSessionLocal, Base, engine
 from app.models.ticket import Ticket  # noqa: F401
+from app.models.user import User
+from app.routers.auth import router as auth_router
 from app.routers.tickets import router as tickets_router
+
+
+async def seed_default_users():
+    async with AsyncSessionLocal() as session:
+        exists = (await session.execute(select(User).limit(1))).scalar_one_or_none()
+        if not exists:
+            session.add_all(
+                [
+                    User(
+                        username="admin",
+                        email="admin@deskmind.local",
+                        password_hash=hash_password("admin123"),
+                        role="admin",
+                    ),
+                    User(
+                        username="agent",
+                        email="agent@deskmind.local",
+                        password_hash=hash_password("agent123"),
+                        role="agent",
+                    ),
+                ]
+            )
+            await session.commit()
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+    await seed_default_users()
     yield
 
 
-app = FastAPI(title="DeskMind API", version="0.2.0", lifespan=lifespan)
+app = FastAPI(title="DeskMind API", version="0.3.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -23,6 +51,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(auth_router)
 app.include_router(tickets_router)
 
 

@@ -1,4 +1,5 @@
 from datetime import datetime
+from app.core.security import get_current_user
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, or_, select
@@ -13,7 +14,11 @@ from app.schemas.ticket import (
     TicketStatusUpdate,
 )
 
-router = APIRouter(prefix="/api/v1/tickets", tags=["智能工单"])
+router = APIRouter(
+    prefix="/api/v1/tickets",
+    tags=["智能工单"],
+    dependencies=[Depends(get_current_user)],
+)
 
 
 def to_schema(t: Ticket) -> TicketItem:
