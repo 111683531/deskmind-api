@@ -1,5 +1,5 @@
 from datetime import datetime
-from app.core.security import get_current_user
+from app.core.security import get_current_user, require_roles
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, or_, select
@@ -101,3 +101,15 @@ async def update_ticket_status(
     await db.commit()
     await db.refresh(ticket)
     return to_schema(ticket)
+@router.delete("/{ticket_id}", status_code=204)
+async def delete_ticket(
+    ticket_id: int,
+    db: AsyncSession = Depends(get_db),
+    _admin=Depends(require_roles("admin")),
+):
+    ticket = await db.get(Ticket, ticket_id)
+    if not ticket:
+        raise HTTPException(status_code=404, detail="工单不存在")
+
+    await db.delete(ticket)
+    await db.commit()
