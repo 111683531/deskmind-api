@@ -14,6 +14,7 @@ class ModelSetting(Base):
     model_name: Mapped[str] = mapped_column(String(100), default="qwen2.5:1.5b")
     api_key: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     temperature: Mapped[float] = mapped_column(Float, default=0.3)
+    webhook_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, server_default=func.now(), onupdate=func.now()
     )

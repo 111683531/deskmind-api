@@ -8,6 +8,7 @@ class ModelSettingSchema(BaseModel):
     modelName: str = "qwen2.5:1.5b"
     apiKey: Optional[str] = ""
     temperature: float = Field(default=0.3, ge=0.0, le=2.0)
+    webhookUrl: Optional[str] = ""
 
 
 class KbDocOut(BaseModel):

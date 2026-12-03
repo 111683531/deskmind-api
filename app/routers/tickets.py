@@ -1,11 +1,12 @@
 from datetime import datetime
 from typing import Optional
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.rag import hybrid_retrieve_chunks
 from app.core.security import get_current_user, require_roles
+from app.core.webhook import send_webhook_alert
 from app.db import get_db
 from app.models.audit import AuditLog
 from app.models.setting import ModelSetting
@@ -26,7 +27,6 @@ router = APIRouter(
     dependencies=[Depends(get_current_user)],
 )
 
-# 严格状态机流转规则表
 ALLOWED_TRANSITIONS: dict[str, set[str]] = {
     "open": {"in_progress", "closed"},
     "in_progress": {"waiting_confirm", "closed"},
@@ -87,7 +87,11 @@ async def list_tickets(
 
 
 @router.post("", response_model=TicketItem, status_code=201)
-async def create_ticket(payload: TicketCreate, db: AsyncSession = Depends(get_db)):
+async def create_ticket(
+    payload: TicketCreate,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+):
     now_tag = datetime.now().strftime("%Y%m%d%H%M%S")
     ticket = Ticket(
         ticket_no=f"TK-{now_tag}",
@@ -100,6 +104,15 @@ async def create_ticket(payload: TicketCreate, db: AsyncSession = Depends(get_db
     db.add(ticket)
     await db.commit()
     await db.refresh(ticket)
+
+    # 改动 1：高优先级/紧急工单自动触发后台 Webhook 告警
+    if ticket.priority in ("high", "urgent"):
+        background_tasks.add_task(
+            send_webhook_alert,
+            f"高优工单告警（{ticket.priority}）",
+            f"- 单号：{ticket.ticket_no}\n- 客户：{ticket.customer_name}\n- 问题：{ticket.title}",
+        )
+
     return to_schema(ticket)
 
 
@@ -189,7 +202,7 @@ async def generate_ai_draft(ticket_id: int, db: AsyncSession = Depends(get_db)):
                 resp.raise_for_status()
                 draft = resp.json()["choices"][0]["message"]["content"].strip()
         except Exception as e:
-            draft = f"调用大模型草拟失败（{e}），请人工填写回复。"
+            draft = f"调用模型草拟失败（{e}），请人工填写回复。"
 
     ticket.ai_draft_reply = draft
     await db.commit()
@@ -202,6 +215,7 @@ async def human_takeover(
     ticket_id: int,
     payload: TicketTakeoverPayload,
     request: Request,
+    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -225,6 +239,14 @@ async def human_takeover(
     )
     await db.commit()
     await db.refresh(ticket)
+
+    # 改动 2：人工接管审核完成后，异步推送 Webhook 通知
+    background_tasks.add_task(
+        send_webhook_alert,
+        f"工单人工接管完成（{ticket.ticket_no}）",
+        f"- 接管客服：{current_user.username}\n- 状态：已推进至待确认",
+    )
+
     return to_schema(ticket)
 
 

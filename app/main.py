@@ -47,6 +47,7 @@ async def lifespan(_app: FastAPI):
         await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
         await conn.run_sync(Base.metadata.create_all)
         await conn.execute(text("ALTER TABLE tickets ADD COLUMN IF NOT EXISTS ai_draft_reply TEXT"))
+        await conn.execute(text("ALTER TABLE model_settings ADD COLUMN IF NOT EXISTS webhook_url VARCHAR(500)"))
     await seed_default_users()
     yield
 
