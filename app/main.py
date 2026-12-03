@@ -13,6 +13,7 @@ from app.routers.audit import router as audit_router
 from sqlalchemy import select, text
 from app.models.knowledge import KnowledgeChunk, KnowledgeDoc  # noqa: F401
 from app.models.setting import ModelSetting  # noqa: F401
+from app.routers.knowledge import router as knowledge_router
 
 
 async def seed_default_users():
@@ -60,6 +61,7 @@ app.add_middleware(
 app.include_router(auth_router)
 app.include_router(tickets_router)
 app.include_router(audit_router)
+app.include_router(knowledge_router)
 
 @app.get("/health", tags=["系统"])
 async def health_check():
